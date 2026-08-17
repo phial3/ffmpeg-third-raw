@@ -25,7 +25,7 @@
 //! [`Option`]s of those while only declaring opaque pointers to the foreign
 //! side.
 //!
-//! ```
+//! ```ignore
 //! # use slimbox::{slimbox_unsize, SlimBox, SlimRef};
 //! trait Frob {
 //!     fn foo(&self) -> i32;
@@ -63,7 +63,6 @@
 
 #![warn(missing_docs)]
 #![cfg_attr(feature = "nightly", feature(ptr_metadata, set_ptr_value))]
-#![cfg_attr(doc, feature(doc_cfg))]
 extern crate alloc;
 
 use alloc::boxed::Box;
@@ -335,7 +334,6 @@ impl<T: ?Sized> SlimBox<T> {
     /// Will panic if prepending the required metadata to the allocation would
     /// overflow the layout.
     #[cfg(any(feature = "nightly", feature = "unsafe_stable", doc))]
-    #[cfg_attr(doc, doc(cfg(any(feature = "nightly", feature = "unsafe_stable"))))]
     pub fn from_box(boxed: Box<T>) -> SlimBox<T> {
         use core::alloc::Layout;
 

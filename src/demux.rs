@@ -9,8 +9,20 @@ use ffmpeg_sys_the_third::AVStreamGroupParamsType;
 use ffmpeg_sys_the_third::*;
 use log::{error, warn};
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::{ptr, slice};
+
+/// A [`Read`] input that can also be arbitrarily re-positioned by seek.
+///
+/// Enabling seek matters for container formats like MP4 whose probing and
+/// demuxing require random access (moov / sample tables). A non-seekable
+/// custom IO makes `avformat_find_stream_info` fall back and log noisy
+/// `partial file` / `unspecified pixel format` messages.
+pub trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
+
+/// `AVSEEK_SIZE` sentinel passed to the seek callback to query the total size.
+const AVSEEK_SIZE: libc::c_int = 0x10000;
 
 #[unsafe(no_mangle)]
 extern "C" fn read_data(
@@ -23,7 +35,7 @@ extern "C" fn read_data(
         error!("Demuxer tried to read {} bytes which is out of range", size);
         return AVERROR_EOF; // kill the pipeline
     }
-    let mut buffer: SlimMut<'_, dyn Read + 'static> = unsafe { SlimMut::from_raw(opaque) };
+    let mut buffer: SlimMut<'_, dyn ReadSeek + 'static> = unsafe { SlimMut::from_raw(opaque) };
     let dst_slice: &mut [u8] = unsafe { slice::from_raw_parts_mut(dst_buffer, u_size) };
     match buffer.read(dst_slice) {
         Ok(r) => {
@@ -40,9 +52,34 @@ extern "C" fn read_data(
     }
 }
 
+/// AVIO seek callback backing a seekable [`ReadSeek`] input.
+///
+/// Returns the new absolute position, `-1` on failure, or the input size when
+/// `whence == AVSEEK_SIZE`.
+#[unsafe(no_mangle)]
+extern "C" fn seek_data(opaque: *mut libc::c_void, offset: i64, whence: libc::c_int) -> i64 {
+    let mut buffer: SlimMut<'_, dyn ReadSeek + 'static> = unsafe { SlimMut::from_raw(opaque) };
+    if whence == AVSEEK_SIZE {
+        let cur = buffer.seek(SeekFrom::Current(0)).unwrap_or(0);
+        let end = buffer.seek(SeekFrom::End(0)).unwrap_or(0);
+        let _ = buffer.seek(SeekFrom::Start(cur));
+        return end as i64;
+    }
+    let pos = match whence {
+        libc::SEEK_SET => buffer.seek(SeekFrom::Start(offset as u64)),
+        libc::SEEK_CUR => buffer.seek(SeekFrom::Current(offset)),
+        libc::SEEK_END => buffer.seek(SeekFrom::End(offset)),
+        _ => return -1,
+    };
+    match pos {
+        Ok(p) => p as i64,
+        Err(_) => -1,
+    }
+}
+
 pub enum DemuxerInput {
     Url(String),
-    Reader(Option<SlimBox<dyn Read>>, Option<String>),
+    Reader(Option<SlimBox<dyn ReadSeek>>, Option<String>),
 }
 
 pub struct Demuxer {
@@ -87,8 +124,8 @@ impl Demuxer {
         self.format = Some(format.to_string());
     }
 
-    /// Create a new [Demuxer] from an object that implements [Read]
-    pub fn new_custom_io<R: Read + 'static>(reader: R, url: Option<String>) -> Result<Self> {
+    /// Create a new [Demuxer] from a seekable [Read] object
+    pub fn new_custom_io<R: Read + Seek + 'static>(reader: R, url: Option<String>) -> Result<Self> {
         Ok(Self {
             ctx: ptr::null_mut(),
             input: DemuxerInput::Reader(Some(slimbox_unsize!(reader)), url),
@@ -150,7 +187,7 @@ impl Demuxer {
                         input.into_raw(),
                         Some(read_data),
                         None,
-                        None,
+                        Some(seek_data),
                     )
                 };
                 if pb.is_null() {
@@ -361,7 +398,7 @@ impl Demuxer {
                     let mut io = (*self.ctx).pb;
                     if !io.is_null() {
                         av_freep(ptr::addr_of_mut!((*io).buffer) as _);
-                        drop(SlimBox::<dyn Read>::from_raw((*io).opaque));
+                        drop(SlimBox::<dyn ReadSeek>::from_raw((*io).opaque));
                         avio_context_free(&mut io);
                     }
                 }
@@ -376,4 +413,3 @@ impl Drop for Demuxer {
         self.close();
     }
 }
-

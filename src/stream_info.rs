@@ -177,3 +177,106 @@ pub struct StreamGroupInfo {
 
 #[cfg(feature = "avformat_version_greater_than_60_19")]
 unsafe impl Send for StreamGroupInfo {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stream_info(t: StreamType, index: usize) -> StreamInfo {
+        StreamInfo {
+            index,
+            stream_type: t,
+            ..StreamInfo::default()
+        }
+    }
+
+    fn demuxer_info(streams: Vec<StreamInfo>) -> DemuxerInfo {
+        DemuxerInfo {
+            bitrate: 0,
+            duration: 0.0,
+            format: String::new(),
+            mime_types: String::new(),
+            streams,
+            #[cfg(feature = "avformat_version_greater_than_60_19")]
+            groups: Vec::new(),
+        }
+    }
+
+    fn video(index: usize, width: usize, height: usize, fps: f32) -> StreamInfo {
+        StreamInfo {
+            stream_type: StreamType::Video,
+            index,
+            width,
+            height,
+            fps,
+            ..StreamInfo::default()
+        }
+    }
+
+    fn audio(index: usize, sample_rate: usize) -> StreamInfo {
+        StreamInfo {
+            stream_type: StreamType::Audio,
+            index,
+            sample_rate,
+            ..StreamInfo::default()
+        }
+    }
+
+    #[test]
+    fn best_video_picks_largest_geometry_times_fps() {
+        let info = demuxer_info(vec![
+            video(0, 64, 64, 30.0),
+            video(1, 800, 600, 30.0),
+            video(2, 320, 240, 60.0),
+        ]);
+        let best = info.best_video().unwrap();
+        assert_eq!(best.index, 1);
+        assert_eq!(info.best_stream(StreamType::Video).unwrap().index, 1);
+    }
+
+    #[test]
+    fn best_audio_picks_highest_sample_rate() {
+        let info = demuxer_info(vec![audio(0, 44_100), audio(1, 96_000), audio(2, 48_000)]);
+        assert_eq!(info.best_audio().unwrap().index, 1);
+    }
+
+    #[test]
+    fn best_subtitle_picks_lowest_index() {
+        let info = demuxer_info(vec![
+            stream_info(StreamType::Subtitle, 2),
+            stream_info(StreamType::Subtitle, 0),
+            stream_info(StreamType::Subtitle, 1),
+        ]);
+        assert_eq!(info.best_subtitle().unwrap().index, 0);
+    }
+
+    #[test]
+    fn best_stream_returns_none_when_type_absent() {
+        let info = demuxer_info(vec![video(0, 64, 64, 30.0)]);
+        assert!(info.best_stream(StreamType::Audio).is_none());
+        assert!(info.best_audio().is_none());
+        assert!(info.best_subtitle().is_none());
+    }
+
+    #[test]
+    fn best_stream_filters_by_type() {
+        // A higher-index audio stream must never be picked as video and vice
+        // versa; selection stays within the requested media type.
+        let info = demuxer_info(vec![
+            video(0, 320, 240, 30.0),
+            audio(1, 96_000),
+            video(2, 1280, 720, 30.0),
+        ]);
+        assert_eq!(info.best_video().unwrap().index, 2);
+        assert_eq!(info.best_audio().unwrap().index, 1);
+    }
+
+    #[test]
+    fn best_metric_matches_selection_order() {
+        assert_eq!(StreamType::Unknown, StreamType::default());
+        assert_eq!(stream_info(StreamType::Unknown, 0).best_metric(), 0.0);
+        let v = video(0, 640, 480, 24.0);
+        assert_eq!(v.best_metric(), 640.0 * 480.0 * 24.0);
+        assert_eq!(audio(0, 48_000).best_metric(), 48_000.0);
+    }
+}

@@ -3,8 +3,9 @@
 
 mod common;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use ffmpeg_third_raw::{Demuxer, StreamGroupType, StreamType};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Cursor;
 
@@ -251,5 +252,103 @@ fn custom_io_probe_ts() -> Result<()> {
 
     assert!(!probe.streams.is_empty());
     assert!(probe.format.contains("mpegts"));
+    Ok(())
+}
+
+/// File-path input: read all packets through `Demuxer::new` until EOF.
+#[test]
+fn file_path_read_packets() -> Result<()> {
+    common::ensure_muxer_mp4()?;
+    let mut demux = Demuxer::new(common::path("test_muxer.mp4").to_str().unwrap())?;
+    let probe = unsafe { demux.probe_input()? };
+    assert!(!probe.streams.is_empty());
+
+    let mut packet_count = 0;
+    loop {
+        let (pkt, _stream) = unsafe { demux.get_packet()? };
+        if pkt.is_none() {
+            break;
+        }
+        packet_count += 1;
+    }
+    assert!(
+        packet_count > 0,
+        "Expected at least one packet from file input"
+    );
+    Ok(())
+}
+
+/// Custom IO demuxer: after probing, set/clear `AVFormatContext` options.
+#[test]
+fn set_opt_roundtrip() -> Result<()> {
+    common::ensure_muxer_mp4()?;
+    let data = common::read_fixture("test_muxer.mp4")?;
+    let reader = Cursor::new(data);
+    let mut demux = Demuxer::new_custom_io(reader, None)?;
+    unsafe { demux.probe_input()? };
+
+    // A valid demuxer context option is accepted.
+    let mut ok = HashMap::new();
+    ok.insert("probesize".to_string(), "8192".to_string());
+    demux.set_opt(ok)?;
+
+    // An unknown option must be rejected.
+    let mut bad = HashMap::new();
+    bad.insert("not_a_real_option".to_string(), "1".to_string());
+    assert!(demux.set_opt(bad).is_err());
+    Ok(())
+}
+
+/// `Demuxer::get_stream` returns a valid `AVStream` for valid indices and
+/// rejects out-of-range indices cleanly.
+#[test]
+fn get_stream_resolves_and_validates_index() -> Result<()> {
+    common::ensure_muxer_mp4()?;
+    let mut demux = Demuxer::new(common::path("test_muxer.mp4").to_str().unwrap())?;
+    let probe = unsafe { demux.probe_input()? };
+    assert!(!probe.streams.is_empty());
+
+    for s in &probe.streams {
+        let stream = unsafe { demux.get_stream(s.index)? };
+        assert!(!stream.is_null());
+    }
+    // Out-of-range index is a clean error rather than an out-of-bounds read.
+    assert!(unsafe { demux.get_stream(usize::MAX) }.is_err());
+    Ok(())
+}
+
+/// The mutable `set_buffer_size` setter must be honored when opening custom IO.
+#[test]
+fn mutable_set_buffer_size() -> Result<()> {
+    common::ensure_muxer_mp4()?;
+    let data = common::read_fixture("test_muxer.mp4")?;
+    let reader = Cursor::new(data);
+    let mut demux = Demuxer::new_custom_io(reader, None)?;
+    demux.set_buffer_size(256 * 1024);
+    let probe = unsafe { demux.probe_input()? };
+    assert!(!probe.streams.is_empty());
+    Ok(())
+}
+
+/// `Demuxer::context` must be null before probing and non-null afterwards.
+#[test]
+fn demuxer_context_lifecycle() -> Result<()> {
+    common::ensure_png()?;
+    let mut demux = Demuxer::new(common::path("test.png").to_str().unwrap())?;
+    demux.set_format("image2");
+    assert!(demux.context().is_null());
+    unsafe { demux.probe_input()? };
+    assert!(!demux.context().is_null());
+    Ok(())
+}
+
+/// Probing an already-open demuxer is a clean error.
+#[test]
+fn probe_twice_is_error() -> Result<()> {
+    common::ensure_png()?;
+    let mut demux = Demuxer::new(common::path("test.png").to_str().unwrap())?;
+    demux.set_format("image2");
+    unsafe { demux.probe_input()? };
+    assert!(unsafe { demux.probe_input() }.is_err());
     Ok(())
 }

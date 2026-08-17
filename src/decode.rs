@@ -397,10 +397,7 @@ mod tests {
             let file = file?;
             let path = file.path();
             let path = path.to_str().context("Failed to get file name")?;
-            if !matches!(
-                path.rsplit('.').next().unwrap_or(""),
-                "mp4" | "mkv" | "ts"
-            ) {
+            if !matches!(path.rsplit('.').next().unwrap_or(""), "mp4" | "mkv" | "ts") {
                 continue;
             }
             if let Err(e) = try_decode_file(path) {

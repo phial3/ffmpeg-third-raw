@@ -15,8 +15,8 @@
 //! `tests/` rather than in `src/`.
 
 use anyhow::Result;
-use ffmpeg_third_raw::{AvFrameRef, Encoder, Muxer, Scaler, Transcoder, generate_test_frame};
 use ffmpeg_sys_the_third::{AV_PROFILE_H264_MAIN, AVCodecID, AVPixelFormat};
+use ffmpeg_third_raw::{AvFrameRef, Encoder, Muxer, Scaler, Transcoder, generate_test_frame};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -135,7 +135,7 @@ pub fn ensure_ts() -> Result<()> {
 ///  - the file keeps its media extension (needed for ffmpeg to detect the
 ///    container), and
 ///  - concurrent `read_dir`-based tests never observe a partial file.
-fn write_atomically(dest: &Path, f: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+pub fn write_atomically(dest: &Path, f: impl FnOnce(&str) -> Result<()>) -> Result<()> {
     let dir = dest.parent().unwrap_or(Path::new(OUT));
     let tmp_dir = dir.join(".tmp");
     std::fs::create_dir_all(&tmp_dir)?;
@@ -151,16 +151,11 @@ fn write_atomically(dest: &Path, f: impl FnOnce(&str) -> Result<()>) -> Result<(
     Ok(())
 }
 
-fn setup_encoder() -> Result<(AvFrameRef, Encoder)> {
+pub fn setup_encoder() -> Result<(AvFrameRef, Encoder)> {
     let mut scaler = Scaler::new();
     let frame = {
         let f = unsafe { generate_test_frame() };
-        scaler.process_frame(
-            &f,
-            f.width as u16,
-            f.height as u16,
-            AVPixelFormat::YUV420P,
-        )?
+        scaler.process_frame(&f, f.width as u16, f.height as u16, AVPixelFormat::YUV420P)?
     };
     let encoder = unsafe {
         Encoder::new(AVCodecID::H264)?
@@ -176,7 +171,7 @@ fn setup_encoder() -> Result<(AvFrameRef, Encoder)> {
     Ok((frame, encoder))
 }
 
-fn write_frames(mut muxer: Muxer, mut encoder: Encoder, frame: &AvFrameRef) -> Result<()> {
+pub fn write_frames(mut muxer: Muxer, mut encoder: Encoder, frame: &AvFrameRef) -> Result<()> {
     unsafe {
         muxer.open(None)?;
         for (pts, _z) in (0..90).enumerate() {

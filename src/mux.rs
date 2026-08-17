@@ -4,12 +4,11 @@ use crate::{
 };
 use anyhow::{Result, bail};
 use ffmpeg_sys_the_third::{
-    AV_CODEC_FLAG_GLOBAL_HEADER, AVERROR_EOF, AVFMT_GLOBALHEADER, AVFMT_NOFILE, AVFormatContext,
-    AVIO_FLAG_DIRECT, AVIO_FLAG_WRITE, AVIOContext, AVStream, av_freep, av_interleaved_write_frame,
-    av_mallocz, av_packet_rescale_ts, av_write_trailer, avcodec_parameters_copy,
-    avcodec_parameters_from_context, avformat_alloc_output_context2, avformat_free_context,
-    avformat_new_stream, avformat_write_header, avio_alloc_context, avio_close, avio_context_free,
-    avio_open,
+    AVERROR_EOF, AVFMT_NOFILE, AVFormatContext, AVIO_FLAG_DIRECT, AVIO_FLAG_WRITE, AVIOContext,
+    AVStream, av_freep, av_interleaved_write_frame, av_mallocz, av_packet_rescale_ts,
+    av_write_trailer, avcodec_parameters_copy, avcodec_parameters_from_context,
+    avformat_alloc_output_context2, avformat_free_context, avformat_new_stream,
+    avformat_write_header, avio_alloc_context, avio_close, avio_context_free, avio_open,
 };
 use std::collections::HashMap;
 use std::io::{Seek, SeekFrom, Write};
@@ -172,10 +171,6 @@ impl MuxerBuilder {
                 }
             });
 
-            // Setup global header flag
-            if (*(**ctx).oformat).flags & AVFMT_GLOBALHEADER != 0 {
-                (**ctx).flags |= AV_CODEC_FLAG_GLOBAL_HEADER as libc::c_int;
-            }
             Ok(())
         }
     }
@@ -341,7 +336,10 @@ impl MuxerBuilder {
 
             //copy some params from in_stream
             (*stream).time_base = (*in_stream).time_base;
-            (*in_stream).sample_aspect_ratio = (*stream).sample_aspect_ratio;
+            // SAR must flow from the source into the new output stream; the
+            // old code assigned it backwards and clobbered the source.
+            (*stream).sample_aspect_ratio = (*in_stream).sample_aspect_ratio;
+            (*stream).avg_frame_rate = (*in_stream).avg_frame_rate;
 
             Ok(stream)
         }

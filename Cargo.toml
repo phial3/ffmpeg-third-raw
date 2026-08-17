@@ -18,3 +18,7 @@ ffmpeg-sys-the-third = { git = "https://github.com/shssoichiro/ffmpeg-the-third.
 [dev-dependencies]
 rlimit = "0.11"
 env_logger = "0.11"
+
+[[example]]
+name = "decode_video"
+path = "examples/decode_video.rs"

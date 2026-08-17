@@ -209,5 +209,3 @@ impl Transcoder {
         }
     }
 }
-
-

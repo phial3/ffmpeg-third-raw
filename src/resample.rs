@@ -112,3 +112,93 @@ impl Resample {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::Result;
+    use ffmpeg_sys_the_third::{AVChannelLayout, av_frame_get_buffer};
+
+    /// Allocate a single-channel-agnostic audio frame with the given layout.
+    unsafe fn audio_frame(format: AVSampleFormat, rate: u32, channels: usize) -> AvFrameRef {
+        unsafe {
+            let frame = av_frame_alloc();
+            (*frame).format = format.0;
+            (*frame).sample_rate = rate as libc::c_int;
+            let mut layout = AVChannelLayout::empty();
+            av_channel_layout_default(&mut layout, channels as libc::c_int);
+            (*frame).ch_layout = layout;
+            (*frame).nb_samples = 1024;
+            av_frame_get_buffer(frame, 0);
+            AvFrameRef::new(frame)
+        }
+    }
+
+    unsafe fn channels_of(frame: &AvFrameRef) -> usize {
+        unsafe { (*frame.ptr()).ch_layout.nb_channels as usize }
+    }
+
+    #[test]
+    fn resample_changes_rate_and_format() -> Result<()> {
+        unsafe {
+            let src = audio_frame(AVSampleFormat::S16P, 48_000, 2);
+            let mut rs = Resample::new(AVSampleFormat::FLTP, 44_100, 2);
+            assert_eq!(rs.sample_rate(), 44_100);
+            assert_eq!(rs.channels(), 2);
+
+            let out = rs.process_frame(&src)?;
+            assert_eq!(out.sample_rate, 44_100);
+            assert_eq!((*out.ptr()).format, AVSampleFormat::FLTP.0);
+            assert_eq!(channels_of(&out), 2);
+            assert!((*out.ptr()).nb_samples > 0);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn resample_can_change_channel_count() -> Result<()> {
+        unsafe {
+            // Downmix stereo input to mono output.
+            let src = audio_frame(AVSampleFormat::S16P, 48_000, 2);
+            let mut rs = Resample::new(AVSampleFormat::S16P, 48_000, 1);
+            assert_eq!(rs.channels(), 1);
+
+            let out = rs.process_frame(&src)?;
+            assert_eq!(channels_of(&out), 1);
+            assert_eq!((*out.ptr()).sample_rate, 48_000);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn resample_setter_resets_configuration() -> Result<()> {
+        unsafe {
+            let src = audio_frame(AVSampleFormat::FLTP, 44_100, 1);
+            let mut rs = Resample::new(AVSampleFormat::FLTP, 44_100, 1);
+
+            rs.set_sample_rate(22_050);
+            assert_eq!(rs.sample_rate(), 22_050);
+            let out = rs.process_frame(&src)?;
+            assert_eq!((*out.ptr()).sample_rate, 22_050);
+
+            rs.set_channels(2);
+            assert_eq!(rs.channels(), 2);
+            let out = rs.process_frame(&src)?;
+            assert_eq!(channels_of(&out), 2);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn resample_reuses_context() -> Result<()> {
+        unsafe {
+            let src = audio_frame(AVSampleFormat::S16P, 48_000, 2);
+            let mut rs = Resample::new(AVSampleFormat::FLTP, 48_000, 2);
+            let first = rs.process_frame(&src)?;
+            let second = rs.process_frame(&src)?;
+            // Both succeed; context is not rebuilt incorrectly across calls.
+            assert_eq!((*first.ptr()).nb_samples, (*second.ptr()).nb_samples);
+            Ok(())
+        }
+    }
+}

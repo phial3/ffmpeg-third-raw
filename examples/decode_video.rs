@@ -1,5 +1,5 @@
-use ffmpeg_third_raw::{Decoder, Demuxer, DemuxerInfo, Scaler, get_frame_from_hw};
 use ffmpeg_sys_the_third::{AVMediaType, AVPixelFormat};
+use ffmpeg_third_raw::{Decoder, Demuxer, DemuxerInfo, Scaler, get_frame_from_hw};
 use log::{error, info};
 use std::env::args;
 use std::path::PathBuf;
