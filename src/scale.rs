@@ -39,7 +39,7 @@ impl Scaler {
         Self {
             width: 0,
             height: 0,
-            format: AVPixelFormat::AV_PIX_FMT_YUV420P,
+            format: AVPixelFormat::YUV420P,
             ctx: ptr::null_mut(),
         }
     }
@@ -69,10 +69,10 @@ impl Scaler {
             self.ctx = sws_getContext(
                 (*frame).width,
                 (*frame).height,
-                transmute((*frame).format),
+                transmute::<i32, AVPixelFormat>((*frame).format),
                 width as libc::c_int,
                 height as libc::c_int,
-                transmute(format),
+                format,
                 2, // SWS_BILINEAR
                 ptr::null_mut(),
                 ptr::null_mut(),
@@ -86,7 +86,9 @@ impl Scaler {
                 "scale setup: {}x{}@{} => {}x{}@{}",
                 (*frame).width,
                 (*frame).height,
-                rstr!(av_get_pix_fmt_name(transmute((*frame).format))),
+                rstr!(av_get_pix_fmt_name(transmute::<i32, AVPixelFormat>(
+                    (*frame).format
+                ))),
                 width,
                 height,
                 rstr!(av_get_pix_fmt_name(format))
@@ -142,22 +144,22 @@ mod tests {
 
         // downscale
         let out_frame = scaler
-            .process_frame(&frame, 128, 128, AVPixelFormat::AV_PIX_FMT_YUV420P)
+            .process_frame(&frame, 128, 128, AVPixelFormat::YUV420P)
             .expect("Failed to process frame");
         assert_eq!(out_frame.width, 128);
         assert_eq!(out_frame.height, 128);
         assert_eq!(out_frame.format, unsafe {
-            transmute(AVPixelFormat::AV_PIX_FMT_YUV420P)
+            transmute::<AVPixelFormat, i32>(AVPixelFormat::YUV420P)
         });
 
         // upscale
         let out_frame = scaler
-            .process_frame(&frame, 1024, 1024, AVPixelFormat::AV_PIX_FMT_YUV420P)
+            .process_frame(&frame, 1024, 1024, AVPixelFormat::YUV420P)
             .expect("Failed to process frame");
         assert_eq!(out_frame.width, 1024);
         assert_eq!(out_frame.height, 1024);
         assert_eq!(out_frame.format, unsafe {
-            transmute(AVPixelFormat::AV_PIX_FMT_YUV420P)
+            transmute::<AVPixelFormat, i32>(AVPixelFormat::YUV420P)
         });
     }
 }

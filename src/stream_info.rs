@@ -1,8 +1,6 @@
 #[cfg(feature = "avformat_version_greater_than_60_19")]
 use ffmpeg_sys_the_third::AVStreamGroup;
-use ffmpeg_sys_the_third::{
-    AVMediaType, AVStream,
-};
+use ffmpeg_sys_the_third::{AVMediaType, AVStream};
 
 use std::fmt::{Display, Formatter};
 
@@ -48,18 +46,24 @@ impl DemuxerInfo {
         self.best_stream(StreamType::Subtitle)
     }
 
+    /// Whether the given stream is the "best" stream of its type.
+    ///
+    /// # Safety
+    ///
+    /// `stream` must point to a valid, aligned `AVStream` that outlives the
+    /// call, with a valid `codecpar`.
     pub unsafe fn is_best_stream(&self, stream: *mut AVStream) -> bool {
         unsafe {
             match (*(*stream).codecpar).codec_type {
-                AVMediaType::AVMEDIA_TYPE_VIDEO => {
+                AVMediaType::VIDEO => {
                     (*stream).index
                         == self.best_video().map_or(usize::MAX, |r| r.index) as libc::c_int
                 }
-                AVMediaType::AVMEDIA_TYPE_AUDIO => {
+                AVMediaType::AUDIO => {
                     (*stream).index
                         == self.best_audio().map_or(usize::MAX, |r| r.index) as libc::c_int
                 }
-                AVMediaType::AVMEDIA_TYPE_SUBTITLE => {
+                AVMediaType::SUBTITLE => {
                     (*stream).index
                         == self.best_subtitle().map_or(usize::MAX, |r| r.index) as libc::c_int
                 }

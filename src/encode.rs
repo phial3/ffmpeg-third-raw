@@ -2,7 +2,7 @@ use crate::{
     AvFrameRef, AvPacketRef, bail_ffmpeg, cstr, free_cstr, get_ffmpeg_error_msg, options_to_dict,
 };
 use anyhow::{Error, Result, bail};
-use ffmpeg_sys_the_third::AVPictureType::AV_PICTURE_TYPE_NONE;
+use ffmpeg_sys_the_third::AVPictureType;
 use ffmpeg_sys_the_third::{
     AVChannelLayout, AVCodec, AVCodecContext, AVCodecID, AVERROR, AVERROR_EOF, AVFrame,
     AVPixelFormat, AVRational, AVSampleFormat, av_channel_layout_default, av_d2q, av_inv_q,
@@ -56,11 +56,16 @@ impl Encoder {
         if codec.is_null() {
             bail!("codec not found");
         }
-        Self::new_with_codec(codec)
+        unsafe { Self::new_with_codec(codec) }
     }
 
     /// Create a new encoder with a specific codec instance
-    pub fn new_with_codec(codec: *const AVCodec) -> Result<Self> {
+    ///
+    /// # Safety
+    ///
+    /// `codec` must point to a valid, initialized `AVCodec`, or be a null
+    /// pointer, for the whole call.
+    pub unsafe fn new_with_codec(codec: *const AVCodec) -> Result<Self> {
         unsafe {
             let ctx = avcodec_alloc_context3(codec);
             if ctx.is_null() {
@@ -88,6 +93,12 @@ impl Encoder {
 
     #[cfg(feature = "avcodec_version_greater_than_61_13")]
     /// List supported configs (see [avcodec_get_supported_config])
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` and `AVCodec` must be valid and
+    /// non-null for the duration of the call. `T` must be the correct C type
+    /// for `cfg`.
     pub unsafe fn list_configs<'a, T>(&mut self, cfg: AVCodecConfig) -> Result<&'a [T], Error> {
         unsafe {
             let mut dst = ptr::null_mut();
@@ -107,12 +118,20 @@ impl Encoder {
 
     /// Store the destination stream index along with the encoder
     /// AVPacket's created by this encoder will have stream_index assigned to this value
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` must be valid and non-null.
     pub unsafe fn with_stream_index(mut self, index: i32) -> Self {
         self.dst_stream_index = Some(index);
         self
     }
 
     /// Set the encoder bitrate
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` must be valid and non-null.
     pub unsafe fn with_bitrate(self, bitrate: i64) -> Self {
         unsafe {
             (*self.ctx).bit_rate = bitrate;
@@ -121,6 +140,10 @@ impl Encoder {
     }
 
     /// Set the encoder sample rate (audio)
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` must be valid and non-null.
     pub unsafe fn with_sample_rate(self, rate: i32) -> Result<Self> {
         unsafe {
             if (*self.ctx).time_base.num != 1 || (*self.ctx).time_base.den != 1 {
@@ -133,6 +156,10 @@ impl Encoder {
     }
 
     /// Set the encoder width in pixels
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` must be valid and non-null.
     pub unsafe fn with_width(self, width: i32) -> Self {
         unsafe {
             (*self.ctx).width = width;
@@ -141,6 +168,10 @@ impl Encoder {
     }
 
     /// Set the encoder height in pixels
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` must be valid and non-null.
     pub unsafe fn with_height(self, height: i32) -> Self {
         unsafe {
             (*self.ctx).height = height;
@@ -149,6 +180,10 @@ impl Encoder {
     }
 
     /// Set the encoder level (see AV_LEVEL_*)
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` must be valid and non-null.
     pub unsafe fn with_level(self, level: i32) -> Self {
         unsafe {
             (*self.ctx).level = level;
@@ -157,6 +192,10 @@ impl Encoder {
     }
 
     /// Set the encoder profile (see AV_PROFILE_*)
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` must be valid and non-null.
     pub unsafe fn with_profile(self, profile: i32) -> Self {
         unsafe {
             (*self.ctx).profile = profile;
@@ -165,6 +204,10 @@ impl Encoder {
     }
 
     /// Set the encoder framerate
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` must be valid and non-null.
     pub unsafe fn with_framerate(self, fps: f32) -> Result<Self> {
         unsafe {
             if (*self.ctx).time_base.num != 1 || (*self.ctx).time_base.den != 1 {
@@ -178,6 +221,10 @@ impl Encoder {
     }
 
     /// Set the encoder pixel format
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` must be valid and non-null.
     pub unsafe fn with_pix_fmt(self, fmt: AVPixelFormat) -> Self {
         unsafe {
             (*self.ctx).pix_fmt = fmt;
@@ -186,6 +233,10 @@ impl Encoder {
     }
 
     /// Set the encoder sample format (audio)
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` must be valid and non-null.
     pub unsafe fn with_sample_format(self, fmt: AVSampleFormat) -> Self {
         unsafe {
             (*self.ctx).sample_fmt = fmt;
@@ -194,6 +245,10 @@ impl Encoder {
     }
 
     /// Set the encoder channel layout (audio)
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` must be valid and non-null.
     pub unsafe fn with_channel_layout(self, layout: AVChannelLayout) -> Self {
         unsafe {
             (*self.ctx).ch_layout = layout;
@@ -202,6 +257,10 @@ impl Encoder {
     }
 
     /// Set the encoder channel layout using number of channels (audio)
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` must be valid and non-null.
     pub unsafe fn with_default_channel_layout(self, channels: i32) -> Self {
         unsafe {
             let mut layout = AVChannelLayout::empty();
@@ -212,6 +271,12 @@ impl Encoder {
     }
 
     /// Apply options to context
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` must be valid and non-null. The
+    /// returned pointer passed to `fx` must not be stored beyond the clean
+    /// documentation of an `AVCodecContext` owned by this encoder.
     pub unsafe fn with_options<F>(self, fx: F) -> Self
     where
         F: FnOnce(*mut AVCodecContext),
@@ -221,6 +286,11 @@ impl Encoder {
     }
 
     /// Open the encoder so that you can start encoding frames (see [avcodec_open2])
+    ///
+    /// # Safety
+    ///
+    /// The internal FFmpeg `AVCodecContext` and `AVCodec` must be valid and
+    /// non-null for the duration of the call.
     pub unsafe fn open(self, options: Option<HashMap<String, String>>) -> Result<Self> {
         unsafe {
             assert!(!self.ctx.is_null());
@@ -244,7 +314,7 @@ impl Encoder {
                 // always reset pict_type, this can be set by the decoder,
                 // but it confuses the encoder
                 let mut f_clone = f.clone();
-                f_clone.pict_type = AV_PICTURE_TYPE_NONE;
+                f_clone.pict_type = AVPictureType::NONE;
                 unsafe { self.encode_frame_internal(f_clone.ptr()) }
             }
             None => unsafe { self.encode_frame_internal(ptr::null_mut()) },
@@ -303,22 +373,30 @@ mod tests {
     use super::*;
     use crate::generate_test_frame;
 
+    /// Directory that holds test media generated by the unit tests.
+    const OUT: &str = "output";
+
     #[test]
     fn test_encode_png() -> Result<(), Error> {
         let frame = unsafe { generate_test_frame() };
-        let mut encoder = Encoder::new(AVCodecID::AV_CODEC_ID_PNG)?;
+        let mut encoder = Encoder::new(AVCodecID::PNG)?;
         encoder = unsafe { encoder.with_width(frame.width).with_height(frame.height) };
 
         #[cfg(feature = "avcodec_version_greater_than_61_13")]
         let pix_fmts: &[AVPixelFormat] =
-            unsafe { encoder.list_configs(AVCodecConfig::AV_CODEC_CONFIG_PIX_FORMAT)? };
+            unsafe { encoder.list_configs(AVCodecConfig::PIX_FORMAT)? };
         #[cfg(not(feature = "avcodec_version_greater_than_61_13"))]
-        let pix_fmts = [AV_PIX_FMT_YUV420P];
+        let pix_fmts = [AVPixelFormat::YUV420P];
 
         encoder = unsafe { encoder.with_pix_fmt(pix_fmts[0]).open(None)? };
 
-        std::fs::create_dir_all("test_output")?;
-        encoder.save_picture(&frame, "test_output/test.png")?;
+        std::fs::create_dir_all(format!("{OUT}/.tmp_png"))?;
+        encoder.save_picture(&frame, &format!("{OUT}/.tmp_png/test.png"))?;
+        std::fs::rename(
+            format!("{OUT}/.tmp_png/test.png"),
+            format!("{OUT}/test.png"),
+        )?;
+        let _ = std::fs::remove_dir_all(format!("{OUT}/.tmp_png"));
         Ok(())
     }
 }

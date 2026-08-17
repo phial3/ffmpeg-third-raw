@@ -1,4 +1,4 @@
-use ffmpeg_rs_raw::{Decoder, Demuxer, DemuxerInfo, Scaler, get_frame_from_hw};
+use ffmpeg_third_raw::{Decoder, Demuxer, DemuxerInfo, Scaler, get_frame_from_hw};
 use ffmpeg_sys_the_third::{AVMediaType, AVPixelFormat};
 use log::{error, info};
 use std::env::args;
@@ -49,18 +49,16 @@ fn loop_decoder(mut demuxer: Demuxer, mut decoder: Decoder) {
         };
         let media_type = unsafe { (*(*stream).codecpar).codec_type };
         // only decode audio/video
-        if media_type != AVMediaType::AVMEDIA_TYPE_VIDEO
-            && media_type != AVMediaType::AVMEDIA_TYPE_AUDIO
-        {
+        if media_type != AVMediaType::VIDEO && media_type != AVMediaType::AUDIO {
             continue;
         }
         if let Ok(frames) = decoder.decode_pkt(Some(&pkt)) {
             for (frame, _stream) in frames {
                 // do nothing but decode entire stream
-                if media_type == AVMediaType::AVMEDIA_TYPE_VIDEO {
+                if media_type == AVMediaType::VIDEO {
                     let frame = get_frame_from_hw(frame).expect("get frame failed");
                     let _new_frame = scale
-                        .process_frame(&frame, 512, 512, AVPixelFormat::AV_PIX_FMT_RGBA)
+                        .process_frame(&frame, 512, 512, AVPixelFormat::RGBA)
                         .expect("scale failed");
                 }
             }

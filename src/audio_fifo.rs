@@ -58,7 +58,7 @@ impl AudioFifo {
             if av_audio_fifo_size(self.ctx) >= samples_out as _ {
                 let out_frame = av_frame_alloc();
                 (*out_frame).nb_samples = samples_out as _;
-                (*out_frame).format = self.format as _;
+                (*out_frame).format = self.format.0;
                 av_channel_layout_default(&mut (*out_frame).ch_layout, self.channels as _);
 
                 let ret = av_frame_get_buffer(out_frame, 0);
@@ -95,16 +95,16 @@ mod tests {
     #[test]
     fn test_buffer() -> Result<()> {
         unsafe {
-            let mut buf = AudioFifo::new(AVSampleFormat::AV_SAMPLE_FMT_FLTP, 2)?;
+            let mut buf = AudioFifo::new(AVSampleFormat::FLTP, 2)?;
 
             let mut enc = Encoder::new_with_name("aac")?
-                .with_sample_format(AVSampleFormat::AV_SAMPLE_FMT_FLTP)
+                .with_sample_format(AVSampleFormat::FLTP)
                 .with_sample_rate(48_000)?
                 .with_default_channel_layout(2)
                 .open(None)?;
 
-            let demo_frame = av_frame_alloc();
-            (*demo_frame).format = AVSampleFormat::AV_SAMPLE_FMT_FLTP as _;
+            let demo_frame: *mut ffmpeg_sys_the_third::AVFrame = av_frame_alloc();
+            (*demo_frame).format = AVSampleFormat::FLTP.0;
             (*demo_frame).ch_layout = AVChannelLayout::empty();
             av_channel_layout_default(&mut (*demo_frame).ch_layout, 2);
             (*demo_frame).nb_samples = 2048;

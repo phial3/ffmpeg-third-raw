@@ -1,4 +1,7 @@
-use crate::{AVIO_BUFFER_SIZE, AvPacketRef, Encoder, bail_ffmpeg, cstr, free_cstr, set_opts, slimbox_unsize};
+use crate::slimbox::{SlimBox, SlimMut};
+use crate::{
+    AVIO_BUFFER_SIZE, AvPacketRef, Encoder, bail_ffmpeg, cstr, free_cstr, set_opts, slimbox_unsize,
+};
 use anyhow::{Result, bail};
 use ffmpeg_sys_the_third::{
     AV_CODEC_FLAG_GLOBAL_HEADER, AVERROR_EOF, AVFMT_GLOBALHEADER, AVFMT_NOFILE, AVFormatContext,
@@ -8,7 +11,6 @@ use ffmpeg_sys_the_third::{
     avformat_new_stream, avformat_write_header, avio_alloc_context, avio_close, avio_context_free,
     avio_open,
 };
-use crate::slimbox::{SlimBox, SlimMut};
 use std::collections::HashMap;
 use std::io::{Seek, SeekFrom, Write};
 use std::{ptr, slice};
@@ -179,6 +181,11 @@ impl MuxerBuilder {
     }
 
     /// Open the muxer with a destination path
+    ///
+    /// # Safety
+    ///
+    /// `self.ctx` must be a valid, non-null `AVFormatContext` owned by this
+    /// builder. `dst` must be a valid path string.
     pub unsafe fn with_output_path<'a, T>(mut self, dst: T, format: Option<&'a str>) -> Result<Self>
     where
         T: Into<&'a str>,
@@ -193,7 +200,11 @@ impl MuxerBuilder {
     }
 
     /// Create a muxer using a custom IO context
-    /// This impl requires [Seek] trait as some muxers need seek support
+    ///
+    /// # Safety
+    ///
+    /// `self.ctx` must be a valid, non-null `AVFormatContext` owned by this
+    /// builder. `writer` must outlive the muxer for the duration of its use.
     pub unsafe fn with_output_write_seek<W>(
         mut self,
         writer: W,
@@ -211,6 +222,11 @@ impl MuxerBuilder {
     }
 
     /// Create a muxer using a custom IO context
+    ///
+    /// # Safety
+    ///
+    /// `self.ctx` must be a valid, non-null `AVFormatContext` owned by this
+    /// builder. `writer` must outlive the muxer for the duration of its use.
     pub unsafe fn with_output_write<W>(mut self, writer: W, format: Option<&str>) -> Result<Self>
     where
         W: Write + 'static,
@@ -223,6 +239,11 @@ impl MuxerBuilder {
     }
 
     /// Add a stream to the output using an existing encoder
+    ///
+    /// # Safety
+    ///
+    /// `self.ctx` must be a valid, non-null `AVFormatContext`. `encoder` must
+    /// reference a valid, initialized encoder whose context outlives this call.
     pub unsafe fn with_stream_encoder(self, encoder: &Encoder) -> Result<Self> {
         unsafe {
             Self::add_stream_from_encoder(self.ctx, encoder)?;
@@ -231,6 +252,11 @@ impl MuxerBuilder {
     }
 
     /// Add a stream to the output using an existing input stream (copy)
+    ///
+    /// # Safety
+    ///
+    /// `self.ctx` must be a valid, non-null `AVFormatContext`. `in_stream`
+    /// must point to a valid, aligned `AVStream` that outlives this call.
     pub unsafe fn with_copy_stream(self, in_stream: *mut AVStream) -> Result<Self> {
         unsafe {
             Self::add_copy_stream(self.ctx, in_stream)?;
@@ -239,6 +265,11 @@ impl MuxerBuilder {
     }
 
     /// Apply custom options to the [AVFormatContext]
+    ///
+    /// # Safety
+    ///
+    /// `self.ctx` must point to a valid, non-null `AVFormatContext` for the
+    /// duration of the call. `f_mod` must not invalidate or free `self.ctx`.
     pub unsafe fn with_custom_options<F>(self, f_mod: F) -> Self
     where
         F: FnOnce(*mut AVFormatContext),
@@ -261,6 +292,12 @@ impl MuxerBuilder {
         })
     }
 
+    /// Add a stream to the format context from an encoder.
+    ///
+    /// # Safety
+    ///
+    /// `ctx` must be a valid, non-null `AVFormatContext`. `encoder` must
+    /// reference a valid, initialized encoder whose context outlives the call.
     pub unsafe fn add_stream_from_encoder(
         ctx: *mut AVFormatContext,
         encoder: &Encoder,
@@ -317,19 +354,39 @@ impl Muxer {
     }
 
     /// Add a stream to the output using an existing encoder
+    ///
+    /// # Safety
+    ///
+    /// `self.ctx_pending` must be a valid, non-null `AVFormatContext`.
+    /// `encoder` must reference a valid, initialized encoder whose context
+    /// outlives the call.
     pub unsafe fn add_stream_encoder(&mut self, encoder: &Encoder) -> Result<*mut AVStream> {
         unsafe { MuxerBuilder::add_stream_from_encoder(self.ctx_pending, encoder) }
     }
 
     /// Add a stream to the output using an existing input stream (copy)
+    ///
+    /// # Safety
+    ///
+    /// `self.ctx_pending` must be a valid, non-null `AVFormatContext`.
+    /// `in_stream` must point to a valid, aligned `AVStream`.
     pub unsafe fn add_copy_stream(&mut self, in_stream: *mut AVStream) -> Result<*mut AVStream> {
         unsafe { MuxerBuilder::add_copy_stream(self.ctx_pending, in_stream) }
     }
 
     /// Initialize the context, usually after it was closed with [Muxer::close]
+    ///
+    /// # Safety
+    ///
+    /// `self.ctx_pending` must be valid and not already initialized, and any
+    /// `Writer`/`WriterSeeker` stored in `self.output` must still be alive.
     pub unsafe fn init(&mut self) -> Result<()> {
         unsafe {
-            MuxerBuilder::init_ctx(&mut self.ctx_pending, self.url.as_deref(), self.format.as_deref())
+            MuxerBuilder::init_ctx(
+                &mut self.ctx_pending,
+                self.url.as_deref(),
+                self.format.as_deref(),
+            )
         }
     }
 
@@ -352,6 +409,12 @@ impl Muxer {
     }
 
     /// Open the output to start sending packets
+    ///
+    /// # Safety
+    ///
+    /// `self.ctx_pending` must be a valid, non-null `AVFormatContext` that is
+    /// not already open, and any custom `Writer`/`WriterSeeker` must still be
+    /// alive for the duration of the open.
     pub unsafe fn open(&mut self, options: Option<HashMap<String, String>>) -> Result<()> {
         if self.ctx_pending.is_null() {
             bail!("context is null");
@@ -413,6 +476,11 @@ impl Muxer {
 
     /// Close the output and write the trailer
     /// [Muxer::init] can be used to re-init the muxer
+    ///
+    /// # Safety
+    ///
+    /// `self.ctx` must be a valid, non-null `AVFormatContext` opened via
+    /// [Muxer::open], and no other code may be writing to it concurrently.
     pub unsafe fn close(&mut self) -> Result<()> {
         if !self.ctx.is_null() {
             unsafe {
@@ -478,13 +546,14 @@ mod tests {
     use super::*;
     use crate::{AvFrameRef, Scaler, generate_test_frame};
     use ffmpeg_sys_the_third::AV_PROFILE_H264_MAIN;
-    use ffmpeg_sys_the_third::AVCodecID::AV_CODEC_ID_H264;
-    use ffmpeg_sys_the_third::AVPixelFormat::AV_PIX_FMT_YUV420P;
     use std::path::PathBuf;
+
+    /// Directory that holds test media generated by the unit tests.
+    const OUT: &str = "output";
 
     unsafe fn setup_encoder() -> Result<(AvFrameRef, Encoder)> {
         unsafe {
-            std::fs::create_dir_all("test_output")?;
+            std::fs::create_dir_all(OUT)?;
             let frame = generate_test_frame();
 
             // convert frame to YUV
@@ -493,13 +562,13 @@ mod tests {
                 &frame,
                 frame.width as u16,
                 frame.height as u16,
-                AV_PIX_FMT_YUV420P,
+                ffmpeg_sys_the_third::AVPixelFormat::YUV420P,
             )?;
 
-            let encoder = Encoder::new(AV_CODEC_ID_H264)?
+            let encoder = Encoder::new(ffmpeg_sys_the_third::AVCodecID::H264)?
                 .with_width(frame.width)
                 .with_height(frame.height)
-                .with_pix_fmt(AV_PIX_FMT_YUV420P)
+                .with_pix_fmt(ffmpeg_sys_the_third::AVPixelFormat::YUV420P)
                 .with_bitrate(1_000_000)
                 .with_framerate(30.0)?
                 .with_profile(AV_PROFILE_H264_MAIN)
@@ -515,13 +584,11 @@ mod tests {
         frame: &AvFrameRef,
     ) -> Result<()> {
         unsafe {
-            let mut pts = 0;
-            for _z in 0..90 {
-                (*frame.ptr()).pts = pts;
+            for (pts, _z) in (0..90).enumerate() {
+                (*frame.ptr()).pts = pts as i64;
                 for pkt in encoder.encode_frame(Some(frame))? {
                     muxer.write_packet(&pkt)?;
                 }
-                pts += 1;
             }
             // flush
             for f_pk in encoder.encode_frame(None)? {
@@ -534,9 +601,13 @@ mod tests {
 
     #[test]
     fn encode_mp4() -> Result<()> {
-        std::fs::create_dir_all("test_output")?;
+        std::fs::create_dir_all(format!("{OUT}/.tmp_encode"))?;
+        // Write inside a private temp dir (keeping the `.mp4` extension so the
+        // container format is detected) and rename into place, so readers of
+        // `test_muxer.mp4` only ever see a complete file while tests run in
+        // parallel.
+        let path = PathBuf::from(format!("{OUT}/.tmp_encode/test_muxer.mp4"));
         unsafe {
-            let path = PathBuf::from("test_output/test_muxer.mp4");
             let (frame, encoder) = setup_encoder()?;
 
             let mut muxer = Muxer::builder()
@@ -546,14 +617,19 @@ mod tests {
             muxer.open(None)?;
             write_frames(&mut muxer, encoder, &frame)?;
         }
+        std::fs::rename(
+            format!("{OUT}/.tmp_encode/test_muxer.mp4"),
+            format!("{OUT}/test_muxer.mp4"),
+        )?;
+        let _ = std::fs::remove_dir_all(format!("{OUT}/.tmp_encode"));
         Ok(())
     }
 
     #[test]
     fn encode_mkv_reinit() -> Result<()> {
-        std::fs::create_dir_all("test_output")?;
+        std::fs::create_dir_all(OUT)?;
         unsafe {
-            let path = PathBuf::from("test_output/test_muxer_reinit_1.mp4");
+            let path = PathBuf::from(format!("{OUT}/test_muxer_reinit_1.mp4"));
             let (frame, encoder) = setup_encoder()?;
 
             let mut muxer = Muxer::builder()
@@ -563,7 +639,7 @@ mod tests {
             muxer.open(None)?;
             write_frames(&mut muxer, encoder, &frame)?;
 
-            let path2 = PathBuf::from("test_output/test_muxer_reinit_2.mp4");
+            let path2 = PathBuf::from(format!("{OUT}/test_muxer_reinit_2.mp4"));
             let (frame, encoder) = setup_encoder()?;
             muxer.set_url(Some(path2.to_string_lossy().to_string()))?;
             muxer.init()?;
@@ -576,9 +652,9 @@ mod tests {
 
     #[test]
     fn encode_custom_io() -> Result<()> {
-        std::fs::create_dir_all("test_output")?;
+        std::fs::create_dir_all(OUT)?;
         unsafe {
-            let path = PathBuf::from("test_output/test_custom_muxer.mp4");
+            let path = PathBuf::from(format!("{OUT}/test_custom_muxer.mp4"));
             let (frame, encoder) = setup_encoder()?;
 
             let fout = std::fs::File::create(path)?;
@@ -594,9 +670,12 @@ mod tests {
 
     #[test]
     fn encode_custom_io_non_seek() -> Result<()> {
-        std::fs::create_dir_all("test_output")?;
+        std::fs::create_dir_all(format!("{OUT}/.tmp_ts"))?;
+        // Write to a private temp dir (keeping the `.ts` extension for format
+        // detection) and rename into place so readers of the fixture only ever
+        // see a complete file while running in parallel.
         unsafe {
-            let path = PathBuf::from("test_output/test_custom_muxer_no_seek.ts");
+            let path = PathBuf::from(format!("{OUT}/.tmp_ts/test_custom_muxer_no_seek.ts"));
             let (frame, encoder) = setup_encoder()?;
 
             let fout = std::fs::File::create(path)?;
@@ -607,6 +686,11 @@ mod tests {
             muxer.open(None)?;
             write_frames(&mut muxer, encoder, &frame)?;
         }
+        std::fs::rename(
+            format!("{OUT}/.tmp_ts/test_custom_muxer_no_seek.ts"),
+            format!("{OUT}/test_custom_muxer_no_seek.ts"),
+        )?;
+        let _ = std::fs::remove_dir_all(format!("{OUT}/.tmp_ts"));
         Ok(())
     }
 }

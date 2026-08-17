@@ -74,7 +74,7 @@ impl Resample {
                 self.format,
                 self.sample_rate as libc::c_int,
                 ptr::addr_of_mut!((*frame_ptr).ch_layout),
-                transmute((*frame_ptr).format),
+                transmute::<i32, AVSampleFormat>((*frame_ptr).format),
                 (*frame_ptr).sample_rate,
                 0,
                 ptr::null_mut(),
@@ -100,7 +100,7 @@ impl Resample {
             let out_frame = av_frame_alloc();
             av_frame_copy_props(out_frame, frame.ptr());
             (*out_frame).sample_rate = self.sample_rate as libc::c_int;
-            (*out_frame).format = transmute(self.format);
+            (*out_frame).format = transmute::<AVSampleFormat, i32>(self.format);
             av_channel_layout_default(&mut (*out_frame).ch_layout, self.channels as libc::c_int);
 
             let ret = swr_convert_frame(self.ctx, out_frame, frame.ptr());

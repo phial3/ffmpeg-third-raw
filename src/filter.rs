@@ -31,6 +31,12 @@ impl Filter {
     /// Parse filter from string using [avfilter_graph_parse2]
     ///
     /// https://ffmpeg.org/ffmpeg-filters.html
+    ///
+    /// # Safety
+    ///
+    /// All internal FFmpeg filter graph pointers must be valid and freed
+    /// through this struct's `Drop`. `graph` must be a well-formed filter
+    /// description.
     pub unsafe fn parse(graph: &str) -> Result<Self, Error> {
         unsafe {
             let ctx = avfilter_graph_alloc();
@@ -102,6 +108,12 @@ impl Filter {
         }
     }
 
+    /// Build (finalize/configure) the parsed filter graph.
+    ///
+    /// # Safety
+    ///
+    /// The internal filter graph must be valid, fully parsed, and not yet
+    /// freed.
     pub unsafe fn build(&mut self) -> Result<(), Error> {
         unsafe {
             let d = rstr!(avfilter_graph_dump(self.graph, ptr::null_mut()));
@@ -113,6 +125,12 @@ impl Filter {
         }
     }
 
+    /// Push a frame through the filter graph and return the filtered frame.
+    ///
+    /// # Safety
+    ///
+    /// The internal filter graph must be valid and built. The returned frame
+    /// owns FFmpeg buffers that must not be freed manually.
     pub unsafe fn process_frame(&mut self, _frame: &AvFrameRef) -> Result<AvFrameRef, Error> {
         todo!();
     }

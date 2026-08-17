@@ -6,4 +6,4 @@ target/
 Cargo.lock
 
 # Test output
-/test_output
+/output

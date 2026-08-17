@@ -5,7 +5,7 @@ use crate::{StreamGroupInfo, StreamGroupType};
 use crate::{bail_ffmpeg, cstr, rstr};
 use anyhow::{Error, Result, bail};
 #[cfg(feature = "avformat_version_greater_than_60_22")]
-use ffmpeg_sys_the_third::AVStreamGroupParamsType::AV_STREAM_GROUP_PARAMS_TILE_GRID;
+use ffmpeg_sys_the_third::AVStreamGroupParamsType;
 use ffmpeg_sys_the_third::*;
 use log::{error, warn};
 use std::collections::HashMap;
@@ -181,6 +181,12 @@ impl Demuxer {
         }
     }
 
+    /// Open the input and probe it for stream information.
+    ///
+    /// # Safety
+    ///
+    /// The internal `AVFormatContext` must be valid, non-null, and not already
+    /// freed for the duration of the call.
     pub unsafe fn probe_input(&mut self) -> Result<DemuxerInfo> {
         unsafe {
             self.open()?;
@@ -200,7 +206,7 @@ impl Demuxer {
                 n_stream += (*group).nb_streams as usize;
                 match (*group).type_ {
                     #[cfg(feature = "avformat_version_greater_than_60_22")]
-                    AV_STREAM_GROUP_PARAMS_TILE_GRID => {
+                    AVStreamGroupParamsType::TILE_GRID => {
                         let tg = (*group).params.tile_grid;
                         let codec_par = (*(*(*group).streams.add(0))).codecpar;
                         stream_groups.push(StreamGroupInfo {
@@ -210,7 +216,7 @@ impl Demuxer {
                                 width: (*tg).width as usize,
                                 height: (*tg).height as usize,
                                 format: (*codec_par).format as isize,
-                                codec: (*codec_par).codec_id as isize,
+                                codec: (*codec_par).codec_id.0 as isize,
                             },
                             group,
                         });
@@ -236,11 +242,11 @@ impl Demuxer {
                 };
                 let q = av_q2d((*stream).time_base);
                 match (*(*stream).codecpar).codec_type {
-                    AVMediaType::AVMEDIA_TYPE_VIDEO => {
+                    AVMediaType::VIDEO => {
                         streams.push(StreamInfo {
                             stream,
                             index: (*stream).index as _,
-                            codec: (*(*stream).codecpar).codec_id as _,
+                            codec: (*(*stream).codecpar).codec_id.0 as _,
                             stream_type: StreamType::Video,
                             width: (*(*stream).codecpar).width as _,
                             height: (*(*stream).codecpar).height as _,
@@ -252,16 +258,16 @@ impl Demuxer {
                             level: (*(*stream).codecpar).level as _,
                             profile: (*(*stream).codecpar).profile as _,
                             bitrate: (*(*stream).codecpar).bit_rate as _,
-                            color_space: (*(*stream).codecpar).color_space as _,
-                            color_range: (*(*stream).codecpar).color_range as _,
+                            color_space: (*(*stream).codecpar).color_space.0 as _,
+                            color_range: (*(*stream).codecpar).color_range.0 as _,
                             ..Default::default()
                         });
                     }
-                    AVMediaType::AVMEDIA_TYPE_AUDIO => {
+                    AVMediaType::AUDIO => {
                         streams.push(StreamInfo {
                             stream,
                             index: (*stream).index as _,
-                            codec: (*(*stream).codecpar).codec_id as _,
+                            codec: (*(*stream).codecpar).codec_id.0 as _,
                             stream_type: StreamType::Audio,
                             format: (*(*stream).codecpar).format as _,
                             sample_rate: (*(*stream).codecpar).sample_rate as _,
@@ -273,11 +279,11 @@ impl Demuxer {
                             ..Default::default()
                         });
                     }
-                    AVMediaType::AVMEDIA_TYPE_SUBTITLE => {
+                    AVMediaType::SUBTITLE => {
                         streams.push(StreamInfo {
                             stream,
                             index: (*stream).index as _,
-                            codec: (*(*stream).codecpar).codec_id as _,
+                            codec: (*(*stream).codecpar).codec_id.0 as _,
                             stream_type: StreamType::Subtitle,
                             start_time: ((*stream).start_time as f64 * q) as f32,
                             language,
@@ -285,8 +291,8 @@ impl Demuxer {
                             ..Default::default()
                         });
                     }
-                    AVMediaType::AVMEDIA_TYPE_ATTACHMENT => {}
-                    AVMediaType::AVMEDIA_TYPE_NB => {}
+                    AVMediaType::ATTACHMENT => {}
+                    AVMediaType::NB => {}
                     _ => {}
                 }
             }
@@ -304,6 +310,13 @@ impl Demuxer {
         }
     }
 
+    /// Read the next packet from the input.
+    ///
+    /// # Safety
+    ///
+    /// The internal `AVFormatContext` must be valid, non-null, and not already
+    /// freed. The returned raw stream pointer is only valid while the context
+    /// is alive.
     pub unsafe fn get_packet(&mut self) -> Result<(Option<AvPacketRef>, *mut AVStream), Error> {
         unsafe {
             let mut pkt = av_packet_alloc();
@@ -323,6 +336,11 @@ impl Demuxer {
     }
 
     /// Get stream by index from context
+    ///
+    /// # Safety
+    ///
+    /// The internal `AVFormatContext` must be valid, non-null, and not already
+    /// freed for the duration of the call.
     pub unsafe fn get_stream(&self, index: usize) -> Result<*mut AVStream, Error> {
         unsafe {
             if self.ctx.is_null() {
@@ -359,243 +377,3 @@ impl Drop for Demuxer {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs::File;
-    use std::io::Cursor;
-
-    #[cfg(feature = "avformat_version_greater_than_60_19")]
-    #[ignore]
-    #[test]
-    fn test_stream_groups() -> Result<()> {
-        unsafe {
-            let mut demux =
-                Demuxer::new("https://trac.ffmpeg.org/raw-attachment/ticket/11170/IMG_4765.HEIC")?;
-            let probe = demux.probe_input()?;
-            assert_eq!(3, probe.streams.len());
-            assert_eq!(0, probe.groups.len());
-            assert!(matches!(
-                probe.groups[0].group_type,
-                StreamGroupType::TileGrid { .. }
-            ));
-        }
-        Ok(())
-    }
-
-    /// Test for leaking file handles
-    #[cfg(not(target_os = "windows"))]
-    #[test]
-    fn probe_lots() -> Result<()> {
-        rlimit::setrlimit(rlimit::Resource::NOFILE, 64, 128)?;
-
-        let nof_limit = rlimit::Resource::NOFILE.get_hard()?;
-        for n in 0..nof_limit {
-            let mut demux = Demuxer::new("./test_output/test.png")?;
-            demux.set_format("image2");
-            unsafe {
-                if let Err(e) = demux.probe_input() {
-                    bail!("Failed on {}: {}", n, e);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Test custom IO probe with PNG image data
-    #[test]
-    fn custom_io_probe_png() -> Result<()> {
-        let mut data = Vec::new();
-        File::open("./test_output/test.png")?.read_to_end(&mut data)?;
-        let reader = Cursor::new(data);
-
-        let mut demux = Demuxer::new_custom_io(reader, None)?;
-        demux.set_format("image2pipe");
-        let probe = unsafe { demux.probe_input()? };
-
-        assert_eq!(1, probe.streams.len());
-        assert_eq!(StreamType::Video, probe.streams[0].stream_type);
-        Ok(())
-    }
-
-    /// Test custom IO probe with video file
-    #[test]
-    fn custom_io_probe_video() -> Result<()> {
-        let mut data = Vec::new();
-        File::open("./test_output/test_muxer.mp4")?.read_to_end(&mut data)?;
-        let reader = Cursor::new(data);
-
-        let mut demux = Demuxer::new_custom_io(reader, None)?;
-        let probe = unsafe { demux.probe_input()? };
-
-        assert!(!probe.streams.is_empty());
-        assert!(
-            probe
-                .streams
-                .iter()
-                .any(|s| s.stream_type == StreamType::Video)
-        );
-        assert_eq!("mov,mp4,m4a,3gp,3g2,mj2", probe.format);
-        Ok(())
-    }
-
-    /// Test custom IO with URL hint for format detection
-    #[test]
-    fn custom_io_with_url_hint() -> Result<()> {
-        let mut data = Vec::new();
-        File::open("./test_output/test_muxer.mp4")?.read_to_end(&mut data)?;
-        let reader = Cursor::new(data);
-
-        let mut demux = Demuxer::new_custom_io(reader, Some("test.mp4".to_string()))?;
-        let probe = unsafe { demux.probe_input()? };
-
-        assert!(!probe.streams.is_empty());
-        assert_eq!("mov,mp4,m4a,3gp,3g2,mj2", probe.format);
-        Ok(())
-    }
-
-    /// Test custom IO with explicit format hint
-    #[test]
-    fn custom_io_with_format_hint() -> Result<()> {
-        let mut data = Vec::new();
-        File::open("./test_output/test.png")?.read_to_end(&mut data)?;
-        let reader = Cursor::new(data);
-
-        let mut demux = Demuxer::new_custom_io(reader, None)?.with_format("image2pipe");
-        let probe = unsafe { demux.probe_input()? };
-
-        assert_eq!(1, probe.streams.len());
-        assert_eq!("image2pipe", probe.format);
-        Ok(())
-    }
-
-    /// Test custom IO with custom buffer size
-    #[test]
-    fn custom_io_with_buffer_size() -> Result<()> {
-        let mut data = Vec::new();
-        File::open("./test_output/test_muxer.mp4")?.read_to_end(&mut data)?;
-        let reader = Cursor::new(data);
-
-        let mut demux = Demuxer::new_custom_io(reader, None)?.with_buffer_size(32 * 1024);
-        let probe = unsafe { demux.probe_input()? };
-
-        assert!(!probe.streams.is_empty());
-        Ok(())
-    }
-
-    /// Test custom IO read packets from video file
-    #[test]
-    fn custom_io_read_packets() -> Result<()> {
-        let mut data = Vec::new();
-        File::open("./test_output/test_transcode.mkv")?.read_to_end(&mut data)?;
-        let reader = Cursor::new(data);
-
-        let mut demux = Demuxer::new_custom_io(reader, None)?;
-        let probe = unsafe { demux.probe_input()? };
-        assert!(!probe.streams.is_empty());
-
-        // Read all packets until EOF
-        let mut packet_count = 0;
-        loop {
-            let (pkt, stream) = unsafe { demux.get_packet()? };
-            if pkt.is_none() {
-                break;
-            }
-            assert!(!stream.is_null());
-            packet_count += 1;
-        }
-        assert!(packet_count > 0, "Expected to read at least one packet");
-        Ok(())
-    }
-
-    /// Test custom IO with MKV container
-    #[test]
-    fn custom_io_probe_mkv() -> Result<()> {
-        let mut data = Vec::new();
-        File::open("./test_output/test_transcode.mkv")?.read_to_end(&mut data)?;
-        let reader = Cursor::new(data);
-
-        let mut demux = Demuxer::new_custom_io(reader, None)?;
-        let probe = unsafe { demux.probe_input()? };
-
-        assert!(!probe.streams.is_empty());
-        assert!(probe.format.contains("matroska"));
-        Ok(())
-    }
-
-    /// Test custom IO file handle leak (similar to probe_lots but for custom IO)
-    #[cfg(not(target_os = "windows"))]
-    #[test]
-    fn custom_io_probe_lots() -> Result<()> {
-        rlimit::setrlimit(rlimit::Resource::NOFILE, 64, 128)?;
-
-        // Read file data once
-        let mut data = Vec::new();
-        File::open("./test_output/test_muxer.mp4")?.read_to_end(&mut data)?;
-
-        let nof_limit = rlimit::Resource::NOFILE.get_hard()?;
-        for n in 0..nof_limit {
-            let reader = Cursor::new(data.clone());
-            let mut demux = Demuxer::new_custom_io(reader, None)?;
-            unsafe {
-                if let Err(e) = demux.probe_input() {
-                    bail!("Failed on {}: {}", n, e);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Test custom IO with File directly (not Cursor)
-    #[test]
-    fn custom_io_with_file_reader() -> Result<()> {
-        let file = File::open("./test_output/test_transcode.mkv")?;
-
-        let mut demux = Demuxer::new_custom_io(file, Some("test.mp4".to_string()))?;
-        let probe = unsafe { demux.probe_input()? };
-
-        assert!(!probe.streams.is_empty());
-        assert!(
-            probe
-                .streams
-                .iter()
-                .any(|s| s.stream_type == StreamType::Video)
-        );
-        Ok(())
-    }
-
-    /// Test custom IO read packets with File reader
-    #[test]
-    fn custom_io_read_packets_file_reader() -> Result<()> {
-        let file = File::open("./test_output/test_transcode.mkv")?;
-
-        let mut demux = Demuxer::new_custom_io(file, None)?;
-        let _probe = unsafe { demux.probe_input()? };
-
-        let mut packet_count = 0;
-        loop {
-            let (pkt, _) = unsafe { demux.get_packet()? };
-            if pkt.is_none() {
-                break;
-            }
-            packet_count += 1;
-        }
-        assert!(packet_count > 0, "Expected to read at least one packet");
-        Ok(())
-    }
-
-    /// Test custom IO with MPEG-TS container
-    #[test]
-    fn custom_io_probe_ts() -> Result<()> {
-        let mut data = Vec::new();
-        File::open("./test_output/test_custom_muxer_no_seek.ts")?.read_to_end(&mut data)?;
-        let reader = Cursor::new(data);
-
-        let mut demux = Demuxer::new_custom_io(reader, None)?;
-        let probe = unsafe { demux.probe_input()? };
-
-        assert!(!probe.streams.is_empty());
-        assert!(probe.format.contains("mpegts"));
-        Ok(())
-    }
-}

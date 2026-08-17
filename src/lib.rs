@@ -16,9 +16,9 @@ mod frame;
 mod mux;
 mod resample;
 mod scale;
+mod slimbox;
 mod stream_info;
 mod transcode;
-mod slimbox;
 
 #[cfg(not(feature = "avcodec_version_greater_than_59_24"))]
 compile_error!("avcodec version too old, < 59.24");
@@ -62,7 +62,9 @@ macro_rules! cstr {
 macro_rules! free_cstr {
     ($str:expr) => {
         #[allow(unused_unsafe)]
-        let raw_str = unsafe { std::ffi::CString::from_raw($str) };
+        let p = $str;
+        #[allow(unused_unsafe)]
+        let raw_str = unsafe { std::ffi::CString::from_raw(p) };
         drop(raw_str);
     };
 }
@@ -94,13 +96,25 @@ pub fn get_frame_duration(frame: &AvFrameRef) -> i64 {
     compile_error!("no frame duration support");
 }
 
-#[cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "aarch64"), target_os = "windows"))]
+#[cfg(any(
+    target_os = "macos",
+    all(target_os = "linux", target_arch = "aarch64"),
+    target_os = "windows"
+))]
 type VaList = ffmpeg_sys_the_third::va_list;
 #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
 type VaList = *mut ffmpeg_sys_the_third::__va_list_tag;
 #[cfg(target_os = "android")]
 type VaList = [u64; 4];
 
+/// FFmpeg log callback that redirects log output to the `log` crate.
+///
+/// # Safety
+///
+/// This is an `extern "C"` callback invoked by FFmpeg. `args` must be a valid
+/// `va_list` matching `fmt`'s format specifiers, valid only for the duration of
+/// the call. The callback must not be called after the global log setter has
+/// been detached.
 pub unsafe extern "C" fn av_log_redirect(
     av_class: *mut libc::c_void,
     level: libc::c_int,
@@ -245,7 +259,7 @@ pub fn get_frame_from_hw_with_fmt(
             let new_frame = av_frame_alloc();
             (*new_frame).width = frame.width;
             (*new_frame).height = frame.height;
-            (*new_frame).format = format as _;
+            (*new_frame).format = format.0;
             let ret = av_hwframe_transfer_data(new_frame, frame.ptr(), 0);
             bail_ffmpeg!(ret);
             av_frame_copy_props(new_frame, frame.ptr());
@@ -254,7 +268,16 @@ pub fn get_frame_from_hw_with_fmt(
     }
 }
 
-#[cfg(test)]
+/// Generate a test frame filled with a colored gradient, used by tests.
+///
+/// This is part of the public API so it can be shared with integration tests
+/// under `tests/` (which compile as a separate crate and cannot see `cfg(test)`
+/// items of the library).
+///
+/// # Safety
+///
+/// Requires a valid FFmpeg allocator. The returned `AvFrameRef` takes ownership
+/// of the underlying `AVFrame`; the caller must drop it to free the buffer.
 pub unsafe fn generate_test_frame() -> AvFrameRef {
     unsafe {
         use ffmpeg_sys_the_third::{AVPixelFormat, av_frame_get_buffer};
@@ -263,11 +286,10 @@ pub unsafe fn generate_test_frame() -> AvFrameRef {
         let frame = av_frame_alloc();
         (*frame).width = 1024;
         (*frame).height = 1024;
-        (*frame).format = transmute(AVPixelFormat::AV_PIX_FMT_RGB24);
+        (*frame).format = transmute::<AVPixelFormat, i32>(AVPixelFormat::RGB24);
         av_frame_get_buffer(frame, 0);
 
-        let mut lx = 0;
-        for line in 0..(*frame).height {
+        for (lx, line) in (0..(*frame).height).enumerate() {
             let c = lx % 3;
             for y in 0..(*frame).width as usize {
                 let ptr = (*frame).data[0];
@@ -279,7 +301,6 @@ pub unsafe fn generate_test_frame() -> AvFrameRef {
                     _ => {}
                 }
             }
-            lx += 1;
         }
 
         AvFrameRef::new(frame)

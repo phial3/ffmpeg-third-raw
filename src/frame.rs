@@ -18,7 +18,7 @@ impl Clone for AvFrameRef {
         let clone = unsafe { av_frame_clone(self.ptr.as_ptr()) };
         Self {
             ptr: NonNull::new(clone).unwrap(),
-            _phantom: PhantomData::default(),
+            _phantom: PhantomData,
         }
     }
 }
@@ -49,10 +49,15 @@ impl DerefMut for AvFrameRef {
 impl AvFrameRef {
     /// Create a new AvFrameRef from a raw AVFrame pointer.
     /// Takes ownership of the frame - caller must not free it.
+    ///
+    /// # Safety
+    ///
+    /// `frame` must point to a valid, heap-allocated `AVFrame` obtained from a
+    /// FFmpeg allocation function, and ownership is transferred to this ref.
     pub unsafe fn new(frame: *mut AVFrame) -> Self {
         Self {
             ptr: NonNull::new(frame).expect("Cannot create a frame ref with a null pointer."),
-            _phantom: PhantomData::default(),
+            _phantom: PhantomData,
         }
     }
 
@@ -76,7 +81,7 @@ impl Clone for AvPacketRef {
         let clone = unsafe { av_packet_clone(self.ptr.as_ptr()) };
         Self {
             ptr: NonNull::new(clone).unwrap(),
-            _phantom: PhantomData::default(),
+            _phantom: PhantomData,
         }
     }
 }
@@ -107,10 +112,15 @@ impl DerefMut for AvPacketRef {
 impl AvPacketRef {
     /// Create a new AvPacketRef from a raw AVPacket pointer.
     /// Takes ownership of the packet - caller must not free it.
+    ///
+    /// # Safety
+    ///
+    /// `packet` must point to a valid, heap-allocated `AVPacket` obtained from
+    /// a FFmpeg allocation function, and ownership is transferred to this ref.
     pub unsafe fn new(packet: *mut AVPacket) -> Self {
         Self {
             ptr: NonNull::new(packet).expect("Cannot create a packet with a null pointer."),
-            _phantom: PhantomData::default(),
+            _phantom: PhantomData,
         }
     }
 

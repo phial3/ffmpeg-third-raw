@@ -64,7 +64,6 @@
 #![warn(missing_docs)]
 #![cfg_attr(feature = "nightly", feature(ptr_metadata, set_ptr_value))]
 #![cfg_attr(doc, feature(doc_cfg))]
-#![no_std]
 extern crate alloc;
 
 use alloc::boxed::Box;
@@ -245,7 +244,7 @@ impl<T: ?Sized> SlimPtr<T> {
     ///
     /// `ptr` must be non-null.
     unsafe fn from_raw_unchecked(ptr: *mut c_void) -> SlimPtr<T> {
-        SlimPtr(NonNull::new_unchecked(ptr as *mut SlimAnchor<T>))
+        unsafe { SlimPtr(NonNull::new_unchecked(ptr as *mut SlimAnchor<T>)) }
     }
 
     /// Reconstructs a regular (potentially wide) pointer to the pointed
@@ -256,7 +255,7 @@ impl<T: ?Sized> SlimPtr<T> {
     /// `self` must point to a valid `Slimmable<T>`.
     unsafe fn as_ptr(self) -> *mut Slimmable<T> {
         let ptr = self.0.as_ptr();
-        (*ptr).get_ptr(ptr)
+        unsafe { (*ptr).get_ptr(ptr) }
     }
 
     /// Reconstructs a shared reference to the pointed [`Slimmable<T>`], with
@@ -267,7 +266,7 @@ impl<T: ?Sized> SlimPtr<T> {
     /// `self` must point to a valid `Slimmable<T>` and it must be legal to
     /// build a shared reference to it.
     unsafe fn as_ref<'a>(self) -> &'a Slimmable<T> {
-        &*self.as_ptr()
+        unsafe { &*self.as_ptr() }
     }
 
     /// Reconstructs an exclusive reference to the pointed [`Slimmable<T>`],
@@ -278,7 +277,7 @@ impl<T: ?Sized> SlimPtr<T> {
     /// `self` must point to a valid `Slimmable<T>` and it must be legal to
     /// build an exclusive reference to it.
     unsafe fn as_mut<'a>(self) -> &'a mut Slimmable<T> {
-        &mut *self.as_ptr()
+        unsafe { &mut *self.as_ptr() }
     }
 }
 
@@ -406,7 +405,7 @@ impl<T: ?Sized> SlimBox<T> {
     /// one returned by [`into_raw`][SlimBox::into_raw].
     pub unsafe fn from_raw(ptr: *mut c_void) -> SlimBox<T> {
         SlimBox {
-            slim_box: SlimPtr::from_raw_unchecked(ptr),
+            slim_box: unsafe { SlimPtr::from_raw_unchecked(ptr) },
             _phantom: PhantomData,
         }
     }
@@ -437,7 +436,9 @@ macro_rules! slimbox_unsize {
         $crate::slimbox_unsize!(_, $expression)
     };
     ($T:ty, $expression:expr) => {
-        $crate::slimbox::SlimBox::<$T>::from_boxed_slimmable($crate::slimbox::Slimmable::<$T, _>::boxed($expression))
+        $crate::slimbox::SlimBox::<$T>::from_boxed_slimmable(
+            $crate::slimbox::Slimmable::<$T, _>::boxed($expression),
+        )
     };
 }
 
@@ -446,7 +447,9 @@ impl<T: ?Sized> Drop for SlimBox<T> {
         // SAFETY: self.slim_box points to a valid Slimmable<T>
         let ptr = unsafe { self.slim_box.as_ptr() };
         // SAFETY: we were originally a Box<Slimmable<T>>
-        unsafe { Box::from_raw(ptr) };
+        unsafe {
+            let _ = Box::from_raw(ptr);
+        };
     }
 }
 
@@ -498,7 +501,7 @@ impl<T: ?Sized> SlimRef<'_, T> {
     /// [`SlimBox::as_raw`], or [`SlimMut::as_raw`].
     pub unsafe fn from_raw<'a>(ptr: *const c_void) -> SlimRef<'a, T> {
         SlimRef {
-            slim_ref: SlimPtr::from_raw_unchecked(ptr as *mut c_void),
+            slim_ref: unsafe { SlimPtr::from_raw_unchecked(ptr as *mut c_void) },
             _phantom: PhantomData,
         }
     }
@@ -560,7 +563,7 @@ impl<T: ?Sized> SlimMut<'_, T> {
     /// [`SlimBox::as_raw`].
     pub unsafe fn from_raw<'a>(ptr: *mut c_void) -> SlimMut<'a, T> {
         SlimMut {
-            slim_mut: SlimPtr::from_raw_unchecked(ptr),
+            slim_mut: unsafe { SlimPtr::from_raw_unchecked(ptr) },
             _phantom: PhantomData,
         }
     }

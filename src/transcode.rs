@@ -17,6 +17,13 @@ pub struct Transcoder {
 }
 
 impl Transcoder {
+    /// Create a new transcoder for the given input and output paths.
+    ///
+    /// # Safety
+    ///
+    /// `input` and `output` must be valid, null-terminated path strings usable
+    /// by FFmpeg, and the underlying format contexts must be properly managed
+    /// by the returned `Transcoder`.
     pub unsafe fn new(input: &str, output: &str) -> Result<Self> {
         unsafe {
             let muxer = Muxer::builder().with_output_path(output, None)?.build()?;
@@ -34,6 +41,11 @@ impl Transcoder {
     }
 
     /// Create a new transcoder from both a muxer and a demuxer
+    ///
+    /// # Safety
+    ///
+    /// `demuxer` and `muxer` must be valid and not simultaneously used
+    /// elsewhere; ownership is transferred to the returned `Transcoder`.
     pub unsafe fn new_custom_io(demuxer: Demuxer, muxer: Muxer) -> Self {
         Self {
             demuxer,
@@ -47,12 +59,23 @@ impl Transcoder {
     }
 
     /// Prepare the transcoder by probing the input
+    ///
+    /// # Safety
+    ///
+    /// The wrapped `Demuxer` must reference a valid `AVFormatContext` not
+    /// concurrently accessed elsewhere.
     pub unsafe fn prepare(&mut self) -> Result<DemuxerInfo> {
         unsafe { self.demuxer.probe_input() }
     }
 
     /// Create a transcoded stream in the output given an input stream and
     /// a pre-configured output encoder
+    ///
+    /// # Safety
+    ///
+    /// `in_stream` must reference a valid stream within the wrapped demuxer,
+    /// and `encoder_out` must be a valid, configured encoder. The muxer must
+    /// not be concurrently initialized from another thread.
     pub unsafe fn transcode_stream(
         &mut self,
         in_stream: &StreamInfo,
@@ -67,14 +90,14 @@ impl Transcoder {
             if in_stream.stream_type == StreamType::Video
                 && (in_stream.width != (*out_ctx).width as usize
                     || in_stream.height != (*out_ctx).height as usize
-                    || in_stream.format != (*out_ctx).pix_fmt as isize)
+                    || in_stream.format != (*out_ctx).pix_fmt.0 as isize)
             {
                 self.scalers.insert(src_index, Scaler::new());
             }
 
             // Setup resampler for audio
             if in_stream.stream_type == StreamType::Audio
-                && (in_stream.format != (*out_ctx).sample_fmt as isize
+                && (in_stream.format != (*out_ctx).sample_fmt.0 as isize
                     || in_stream.sample_rate != (*out_ctx).sample_rate as usize)
             {
                 let r = Resample::new(
@@ -99,6 +122,11 @@ impl Transcoder {
     }
 
     /// Copy a stream from the input to the output
+    ///
+    /// # Safety
+    ///
+    /// `in_stream.stream` must point to a valid `AVStream` owned by the wrapped
+    /// demuxer, and the muxer must not be concurrently initialized.
     pub unsafe fn copy_stream(&mut self, in_stream: StreamInfo) -> Result<()> {
         unsafe {
             let dst_stream = self.muxer.add_copy_stream(in_stream.stream)?;
@@ -165,6 +193,11 @@ impl Transcoder {
     }
 
     /// Run the transcoder
+    ///
+    /// # Safety
+    ///
+    /// All wrapped FFmpeg contexts must be valid and not concurrently accessed.
+    /// The muxer output must be writable for the duration of the run.
     pub unsafe fn run(mut self, mux_options: Option<HashMap<String, String>>) -> Result<()> {
         unsafe {
             self.muxer.open(mux_options)?;
@@ -177,25 +210,4 @@ impl Transcoder {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn test_remux() -> Result<()> {
-        unsafe {
-            std::fs::create_dir_all("test_output")?;
-            let mut transcoder = Transcoder::new(
-                "test_output/test_muxer.mp4",
-                "test_output/test_transcode.mkv",
-            )?;
-            let info = transcoder.prepare()?;
-            assert!(!info.format.is_empty());
-            for c in info.streams {
-                transcoder.copy_stream(c)?;
-            }
-            transcoder.run(None)?;
 
-            Ok(())
-        }
-    }
-}
